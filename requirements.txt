@@ -1,0 +1,9 @@
+open-interpreter
+yfinance          # For Stock Data
+mido              # For MIDI Music
+pygame            # To play audio (optional)
+pyautogui         # For Ghost Hand control
+SpeechRecognition # For Voice
+pyaudio           # For Microphone access
+requests          # For API calls
+beautifulsoup4    # For Web Scraping
