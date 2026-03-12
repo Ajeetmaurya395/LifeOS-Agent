@@ -3,3 +3,15 @@
 [2026-01-03 22:30] Task: what are you doing | Cmd: source ProjectX-env/bin/activate | Status: Success
 [2026-01-03 22:32] Task: open spotify | Cmd: open -a Spotify | Status: Success
 [2026-01-03 22:34] Task: what does iota represent in real life | Cmd: python3 -c "from sympy import symbols, Limit, sin; x = symbols('x'); print(Limit(sin(x)/x, x, 0).doit())" | Status: Success
+[2026-01-22 16:13] Task: save all screenshots in one folder | Cmd: mkdir ProjectX/Screenshots | Status: Success
+[2026-01-22 22:54] Task: organise all the screenshots on the system in the screenshots folder | Cmd: mv ~/Screenshots/* ~/ProjectX/Screenshots | Status: Success
+[2026-01-23 18:15] undo all the changes you made and move them back to their original folder | 5 commands | Partial
+[2026-01-23 18:28] look for screenshots available in my disk and save them in a folder named specifically  screenshots.png on my desktop | 7 commands | Partial
+[2026-01-23 18:30] undo all the changes you just made and move the png files to their original folder] | 5 commands | Partial
+[2026-01-24 11:22] write code for frontend of a webpage with stickers for different sections and having navbar focused for a personal profile make it as interactive as possible | 1 commands | Partial
+[2026-01-24 11:33] write code for frontend of a webpage with stickers for different sections and having navbar focused for a personal profile make it as interactive as possible | 1 commands | Partial
+[2026-01-24 11:38] write code for frontend of a webpage with stickers for different sections and having navbar focused for a personal profile make it as interactive as possible save the necessary on my desktop | 1 commands | Success
+[2026-01-24 11:38] yes | 1 commands | Success
+[2026-01-24 11:40] write code for frontend of a webpage with stickers for different sections and having navbar focused for a personal profile make it as interactive as possible save the necessary on my desktop | 3 commands | Success
+[2026-01-24 11:54] write code for frontend of a webpage with stickers for different sections and having navbar focused for a personal profile make it as interactive as possible save the necessary on my desktop | 3 commands | Success
+[2026-03-13 02:49] look for agentic ai inernships on indeed.com and save in a pdf named agenticaiintern.pdf | 2 commands | Partial

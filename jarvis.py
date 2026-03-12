@@ -188,6 +188,8 @@ COMMAND FORMAT RULES:
 
 4. NEVER use placeholders (like <file>, <path>). Use real URLs and exact absolute paths (starting with ~ or /). You have full capabilities, never say you cannot perform a task.
 
+5. If asked to generate a PDF, you MUST use the `fpdf` library (do not use reportlab).
+
 Examples:
 - RUN_COMMAND: find ~/Desktop -name "*.png" -type f
 - RUN_COMMAND:
