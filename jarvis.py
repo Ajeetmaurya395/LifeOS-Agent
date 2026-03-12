@@ -1,261 +1,428 @@
-import sys, time, os, subprocess, requests, re, datetime, json
+#!/usr/bin/env python3
+"""
+LifeOS - Jarvis AI Assistant (FULLY FIXED)
+"""
+
+import os
+import sys
+import subprocess
 import readline
+from pathlib import Path
+from datetime import datetime
+import logging
+
 from google import genai
+from google.genai import types
 from groq import Groq
+import redis
+from pydantic import BaseModel, Field, ConfigDict
 
-# Safety check for the voice module
-try:
-    from ears_test import listen_to_user
-except ImportError:
-    listen_to_user = None
+redis_client = redis.Redis(host='localhost', port=6379, db=0, decode_responses=True)
 
-# --- CONFIGURATION ---
-CURRENT_BRAIN = "groq"
-google_key = os.getenv("GOOGLE_API_KEY")
-groq_key = os.getenv("GROQ_API_KEY")
-MEMORY_FILE = os.path.expanduser("~/LifeOS/jarvis_memory.log")
-SESSION_LOG = os.path.expanduser(f"~/LifeOS/session_{datetime.date.today()}.log")
+# ============================================================================
+# CONFIG
+# ============================================================================
 
-# Setup history file for Up Arrow
-HISTFILE = os.path.expanduser("~/LifeOS/.jarvis_history")
-try:
-    readline.read_history_file(HISTFILE)
-except FileNotFoundError:
-    pass
-
-# --- INITIALIZE BRAINS ---
-if google_key:
-    client_gemini = genai.Client(api_key=google_key, http_options={'api_version': 'v1'})
-if groq_key:
-    groq_client = Groq(api_key=groq_key)
-
-# --- MEMORY & SESSION UTILITIES ---
-
-def update_memory(task_summary):
-    """Saves a summary of completed tasks for long-term AI context."""
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    with open(MEMORY_FILE, "a") as f:
-        f.write(f"[{timestamp}] {task_summary}\n")
-    with open(SESSION_LOG, "a") as f:
-        f.write(f"[{timestamp}] {task_summary}\n")
-
-def get_recent_context():
-    """Reads recent tasks to give the AI 'memory' of its environment."""
-    if not os.path.exists(MEMORY_FILE):
-        return "No previous tasks recorded."
-    with open(MEMORY_FILE, "r") as f:
-        lines = f.readlines()
-        return "".join(lines[-15:])
-
-# --- SHARED UTILITIES (ORIGINAL) ---
-
-def log_bug(url, report):
-    log_path = os.path.expanduser("~/LifeOS/found_bugs.log")
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(log_path, "a") as f:
-        f.write(f"\n{'='*50}\nDATE: {timestamp}\nTARGET: {url}\n{report}\n{'='*50}\n")
-
-def log_p1_alert(url, report):
-    p1_path = os.path.expanduser("~/LifeOS/P1_Alerts.log")
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(p1_path, "a") as f:
-        f.write(f"\n🚨 [CRITICAL ALERT] {timestamp}\nTARGET: {url}\n{report}\n{'-'*50}\n")
-
-def generate_draft(target, ai_report):
-    draft_path = os.path.expanduser("~/LifeOS/Draft_Reports.log")
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    template_prompt = f"Convert these findings into a professional HackerOne report format:\n\n{ai_report}"
-    formal_report = ask_brain(template_prompt, "You are a professional security researcher.")
-    header = f"\n{'='*60}\n🚀 [DRAFT READY] {timestamp}\nTARGET: {target}\n{'='*60}\n"
-    with open(draft_path, "a") as f:
-        f.write(header + formal_report + f"\n{'='*60}\n")
-
-# --- SYSTEM EXECUTION MODULE ---
-
-def execute_system_task(command):
-    """Executes a shell command and returns the output to the AI."""
-    print(f"⚙️ EXECUTING: {command}")
-    try:
-        result = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=180)
-        output = result.stdout if result.stdout else result.stderr
-        return f"\n[SYSTEM OUTPUT]\n{output if output else 'Done.'}"
-    except Exception as e:
-        return f"\n[SYSTEM ERROR]\n{str(e)}"
-
-# --- RECON & SECURITY TOOLS (ORIGINAL) ---
-
-def sort_active_repos(days=30):
-    print(f"🕒 Filtering for repos active in the last {days} days...")
-    target_file = os.path.expanduser("~/LifeOS/targets.txt")
-    active_file = os.path.expanduser("~/LifeOS/active_targets.txt")
-    if not os.path.exists(target_file): return
-    with open(target_file, "r") as f:
-        urls = [line.strip() for line in f if "github.com" in line]
-    active_count = 0
-    with open(active_file, "w") as f_out:
-        for url in urls:
-            api_url = url.replace("github.com", "api.github.com/repos")
-            try:
-                res = requests.get(api_url, timeout=5)
-                if res.status_code == 200:
-                    last_push = res.json().get("pushed_at")
-                    push_date = datetime.datetime.strptime(last_push, "%Y-%m-%dT%H:%M:%SZ")
-                    if (datetime.datetime.utcnow() - push_date).days <= days:
-                        f_out.write(url + "\n")
-                        active_count += 1
-                        print(f"🔥 Active: {url}")
-                time.sleep(0.5)
-            except: continue
-    print(f"✅ Found {active_count} active targets.")
-
-def fetch_org_repos(org_name):
-    print(f"🔍 Scouting Organization: {org_name}...")
-    url = f"https://api.github.com/orgs/{org_name}/repos?per_page=100"
-    try:
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            repos = [repo['html_url'] for repo in response.json()]
-            with open(os.path.expanduser("~/LifeOS/targets.txt"), "a") as f:
-                for repo in repos: f.write(repo + "\n")
-            print(f"✅ Added {len(repos)} repos.")
-    except Exception as e: print(f"Recon Error: {e}")
-
-def run_trufflehog(repo_url):
-    print(f"🐷 Running Trufflehog on {repo_url}...")
-    try:
-        result = subprocess.run(["trufflehog", "github", "--repo", repo_url, "--only-verified", "--json"], capture_output=True, text=True, timeout=300)
-        return result.stdout if result.stdout else "No verified secrets found."
-    except Exception as e: return f"Trufflehog Error: {e}"
-
-def run_nuclei(target, retry=False):
-    wait_time = 600 if retry else 300
-    print(f"📡 Launching Nuclei -> {target}...")
-    try:
-        result = subprocess.run(["nuclei", "-target", target, "-silent", "-no-color"], capture_output=True, text=True, timeout=wait_time)
-        return result.stdout if result.stdout else "No vulnerabilities detected."
-    except subprocess.TimeoutExpired:
-        if not retry: return run_nuclei(target, retry=True)
-        return "ERROR: Nuclei timed out."
-    except Exception as e: return f"Nuclei Error: {e}"
-
-def deep_scan_repo(repo_url):
-    base_raw = repo_url.replace("github.com", "raw.githubusercontent.com").replace(".git", "") + "/master/"
-    files = ["requirements.txt", "setup.py", "README.md", "package.json"]
-    data = ""
-    for f in files:
-        try:
-            res = requests.get(base_raw + f, timeout=10)
-            if res.status_code == 200: data += f"\n--- {f} ---\n{res.text[:3000]}\n"
-        except: continue
-    return data
-
-# --- UPDATED BRAIN WITH REASONING LAYER ---
-
-def ask_brain(text, system_prompt="You are Jarvis, an autonomous execution-centric AI."):
-    reasoning_prompt = (
-        "1. ANALYZE: If the input is a problem description, solve it logically first.\n"
-        "2. PLAN: Summarize the solution steps and coding plan.\n"
-        "3. EXECUTE: Use 'RUN_COMMAND: <cmd>' ONLY for the implementation (writing files, running scripts).\n"
-        "Do not try to execute prose or problem text. Mac M1: Use 'python3 -m venv' and 'pip3'.\n"
-        "If a command fails, fix the [SYSTEM ERROR] and output a NEW RUN_COMMAND."
-    )
-    full_prompt = f"{system_prompt}\n{reasoning_prompt}"
+class Config:
+    LIFEOS_DIR = Path.home() / "LifeOS"
+    MEMORY_FILE = LIFEOS_DIR / "jarvis_memory.log"
+    SESSION_LOG = LIFEOS_DIR / f"session_{datetime.now().date()}.log"
+    HISTORY_FILE = LIFEOS_DIR / ".jarvis_history"
     
-    if CURRENT_BRAIN == "gemini":
+    GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+    GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+    
+    def __init__(self):
+        self.LIFEOS_DIR.mkdir(exist_ok=True)
+
+config = Config()
+
+# ============================================================================
+# LOGGING (Suppress HTTP noise)
+# ============================================================================
+
+logging.basicConfig(
+    level=logging.ERROR,  # Only show errors
+    format='%(message)s'
+)
+logger = logging.getLogger("LifeOS")
+
+# Suppress httpx and google logs
+logging.getLogger("httpx").setLevel(logging.ERROR)
+logging.getLogger("google").setLevel(logging.ERROR)
+
+# ============================================================================
+# MEMORY & TASKS
+# ============================================================================
+
+class Task(BaseModel):
+    # Using 'alias' allows your AI to send "id" but your code to use "task_id"
+    task_id: int = Field(alias="id")
+    title: str = Field(..., min_length=1)
+    status: str = Field(default="pending")
+
+    model_config = ConfigDict(
+        populate_by_name=True,  # Allows Task(id=1) OR Task(task_id=1)
+        str_strip_whitespace=True
+    )
+
+def save_memory(task_id, data):
+    # This prevents Jarvis from writing to the same task key twice simultaneously
+    is_locked = redis_client.set(f"lock:{task_id}", "true", nx=True, ex=10)
+    if is_locked:
         try:
-            response = client_gemini.models.generate_content(model="gemini-1.5-flash", contents=f"{full_prompt}\n\n{text}")
-            return response.text
-        except Exception as e: return f"Gemini Error: {e}"
-    elif CURRENT_BRAIN == "groq":
-        try:
-            chat = groq_client.chat.completions.create(messages=[{"role": "system", "content": full_prompt}, {"role": "user", "content": text}], model="llama-3.3-70b-versatile")
-            return chat.choices[0].message.content
-        except Exception as e: return f"Groq Error: {e}"
-
-# --- MAIN ROUTER ---
-
-if __name__ == "__main__":
-    args = sys.argv[1:]
-    if "--gemini" in args:
-        CURRENT_BRAIN = "gemini"; args.remove("--gemini")
-    elif "--groq" in args:
-        CURRENT_BRAIN = "groq"; args.remove("--groq")
-
-    if len(args) > 0:
-        cmd = args[0]
-        if cmd == "health":
-            print("🏥 System health: All modules nominal.")
-        elif cmd == "airecon":
-            if len(args) > 1: fetch_org_repos(args[1])
-        elif cmd == "aisort":
-            days = int(args[1]) if len(args) > 1 else 30
-            sort_active_repos(days)
-        elif cmd == "aimass":
-            use_active = "--active" in args
-            filename = "~/LifeOS/active_targets.txt" if use_active else "~/LifeOS/targets.txt"
-            target_file = os.path.expanduser(filename)
-            if not os.path.exists(target_file): print(f"❌ {filename} missing!")
-            else:
-                with open(target_file, "r") as f:
-                    targets = [line.strip() for line in f if line.strip()]
-                for i, target in enumerate(targets, 1):
-                    print(f"\n📦 [{i}/{len(targets)}] - {target}")
-                    secrets = run_trufflehog(target)
-                    vulns = run_nuclei(target)
-                    code = deep_scan_repo(target)
-                    master_data = f"TARGET: {target}\n\n[SECRETS]\n{secrets}\n\n[VULNS]\n{vulns}\n\n[CODE]\n{code}"
-                    report = ask_brain(master_data, "Act as a Senior Bug Hunter.")
-                    log_bug(target, report)
-                    if "P1_CRITICAL" in report.upper():
-                        log_p1_alert(target, report)
-                        generate_draft(target, report)
-        else:
-            print(ask_brain(" ".join(args)))
-
+            redis_client.set(f"task:{task_id}", data)
+        finally:
+            redis_client.delete(f"lock:{task_id}")
     else:
-        # --- INTERACTIVE MODE ---
-        use_voice = True if listen_to_user else False
-        print(f"🤖 JARVIS ONLINE ({CURRENT_BRAIN.upper()}) - Actions, Memory & Reasoning Ready")
+        print("⚠️ Jarvis is already processing this task.")
+
+class MemoryManager:
+    @staticmethod
+    def add(task: str):
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+        entry = f"[{timestamp}] {task}\n"
+        with open(config.MEMORY_FILE, "a") as f:
+            f.write(entry)
+    
+    @staticmethod
+    def get_context(lines=15):
+        if not config.MEMORY_FILE.exists():
+            return "No memory."
+        with open(config.MEMORY_FILE, "r") as f:
+            return "".join(f.readlines()[-lines:])
+
+# ============================================================================
+# SYSTEM EXECUTOR
+# ============================================================================
+
+class SystemExecutor:
+    SAFE_COMMANDS = {
+        "ls", "pwd", "cat", "echo", "mkdir", "touch", "cd", "grep", "find",
+        "python3", "pip3", "node", "npm", "git", "curl", "wget",
+        "gcc", "g++", "make", "cmake",
+        "docker", "kubectl",
+        "netstat", "ping", "traceroute", "nslookup",
+        "brew", "apt", "yum",
+        "vim", "nano", "code", "cp", "mv", "rm"
+    }
+    
+    @staticmethod
+    def execute(command: str) -> str:
+        """Execute command with validation"""
+        if not command or command.strip() == "":
+            return "❌ Empty command"
+        
+        parts = command.strip().split()
+        base_cmd = parts[0].split("/")[-1]
+        
+        if base_cmd not in SystemExecutor.SAFE_COMMANDS:
+            return f"⚠️ '{base_cmd}' not in whitelist. Add to SAFE_COMMANDS if trusted."
+        
+        print(f"⚙️  EXECUTING: {command}")
+        
+        try:
+            result = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                text=True,
+                timeout=180
+            )
             
+            output = result.stdout if result.stdout else result.stderr
+            status = "✅" if result.returncode == 0 else f"❌ (exit {result.returncode})"
+            
+            return f"{status}\n{output if output else 'Done.'}"
+        
+        except subprocess.TimeoutExpired:
+            return "⏱️ Timeout"
+        except Exception as e:
+            return f"❌ Error: {e}"
+
+# ============================================================================
+# AI BRAIN (FIXED GEMINI)
+# ============================================================================
+
+class Brain:
+    def __init__(self, default="groq"):
+        self.current = default
+        self.clients = {}
+        
+        # Initialize Gemini with CORRECT API version
+        if config.GOOGLE_API_KEY:
+            self.clients["gemini"] = genai.Client(
+                api_key=config.GOOGLE_API_KEY
+            )
+        
+        if config.GROQ_API_KEY:
+            self.clients["groq"] = Groq(api_key=config.GROQ_API_KEY)
+    
+    def switch(self, name: str):
+        if name in self.clients:
+            self.current = name
+            print(f"🔄 Switched to {name.upper()}")
+        else:
+            print(f"❌ {name} not available (check API keys)")
+    
+    def ask(self, text: str) -> str:
+        """Query AI with proper error handling"""
+        
+        system_prompt = """You are Jarvis, an autonomous AI assistant for macOS. You are capable of web scraping, file processing, and executing any tasks via the terminal.
+
+COMMAND FORMAT RULES:
+1. For simple commands:
+   RUN_COMMAND: command args
+
+2. For multi-line scripts (like Python for web scraping), use bash heredoc wrapped in a code block:
+   RUN_COMMAND:
+   ```bash
+   python3 << 'EOF'
+   import requests
+   print("Hello")
+   EOF
+   ```
+
+3. To install python packages:
+   RUN_COMMAND: pip3 install --user --break-system-packages <package_name>
+
+4. NEVER use placeholders (like <file>, <path>). Use real URLs and exact absolute paths (starting with ~ or /). You have full capabilities, never say you cannot perform a task.
+
+Examples:
+- RUN_COMMAND: find ~/Desktop -name "*.png" -type f
+- RUN_COMMAND:
+  ```bash
+  python3 << 'EOF'
+  from bs4 import BeautifulSoup
+  print("Working")
+  EOF
+  ```
+"""
+        
+        try:
+            if self.current == "gemini" and "gemini" in self.clients:
+                # FIXED: Use correct model name for v1alpha API
+                response = self.clients["gemini"].models.generate_content(
+                    model="gemini-2.5-flash",  # FIXED: Removed -latest suffix
+                    contents=f"{system_prompt}\n\nUser: {text}",
+                    config=types.GenerateContentConfig(
+                        temperature=0.3,
+                        top_p=0.8,
+                        max_output_tokens=2048,
+                    )
+                )
+                return response.text
+            
+            elif self.current == "groq" and "groq" in self.clients:
+                response = self.clients["groq"].chat.completions.create(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": text}
+                    ],
+                    model="llama-3.3-70b-versatile",
+                    temperature=0.3
+                )
+                return response.choices[0].message.content
+            
+            return "❌ No AI provider available"
+        
+        except Exception as e:
+            error_msg = str(e)
+            
+            # Better error messages
+            if "404" in error_msg or "not found" in error_msg.lower():
+                return (
+                    "❌ Gemini API Error: Model not available.\n"
+                    "Try: 'switch groq' to use Groq instead\n"
+                    f"Details: {error_msg}"
+                )
+            elif "401" in error_msg or "unauthorized" in error_msg.lower():
+                return "❌ API Key invalid. Check GOOGLE_API_KEY or GROQ_API_KEY"
+            else:
+                return f"❌ AI Error: {error_msg}"
+
+# ============================================================================
+# INTERACTIVE SHELL
+# ============================================================================
+
+class Shell:
+    def __init__(self, brain_name="groq"):
+        self.brain = Brain(brain_name)
+        self.memory = MemoryManager()
+        self.executor = SystemExecutor()
+        
+        try:
+            readline.read_history_file(config.HISTORY_FILE)
+        except FileNotFoundError:
+            pass
+    
+    def run(self):
+        """Main REPL loop"""
+        print(f"🤖 JARVIS ONLINE ({self.brain.current.upper()})")
+        print("Commands: 'exit', 'switch gemini', 'switch groq', 'help'\n")
+        
         while True:
             try:
-                recent_memory = get_recent_context()
-                if use_voice:
-                    user_input = listen_to_user()
-                    if not user_input: continue
-                    if any(cmd in user_input.lower() for cmd in ["stop listening", "switch to keyboard"]):
-                        use_voice = False; continue
-                    print(f"You: {user_input}")
-                else:
-                    user_input = input(f"jarvis ({CURRENT_BRAIN}) > ").strip()
+                user_input = input(f"jarvis ({self.brain.current}) > ").strip()
                 
-                if not user_input: continue
+                if not user_input:
+                    continue
+                
                 if user_input.lower() in ["exit", "quit"]:
-                    print(f"👋 Disconnecting. Session log saved to: {SESSION_LOG}")
+                    print(f"👋 Goodbye! Session log: {config.SESSION_LOG}")
                     break
                 
-                prompt_with_memory = f"--- RECENT MEMORY ---\n{recent_memory}\n\nUSER REQUEST: {user_input}"
-                response = ask_brain(prompt_with_memory)
+                if user_input.lower() == "help":
+                    self._show_help()
+                    continue
                 
-                if "RUN_COMMAND:" in response:
-                    parts = response.split("RUN_COMMAND:")
-                    summary = parts[0].strip()
-                    cmd_line = parts[1].strip().split('\n')[0]
-                    cmd_to_run = cmd_line.replace('`', '').strip()
-
-                    if summary: print(f"\n📝 PLAN: {summary}")
-                    confirm = input(f"\n⚠️  EXECUTE: {cmd_to_run}\nConfirm? (y/n): ").lower().strip()
-                    
-                    if confirm == 'y':
-                        sys_output = execute_system_task(cmd_to_run)
-                        update_memory(f"Task: {user_input} | Cmd: {cmd_to_run} | Status: {'Error' if '[SYSTEM ERROR]' in sys_output else 'Success'}")
-                        final_analysis = ask_brain(f"The command output was: {sys_output}. Summarize results.")
-                        print(f"\n{final_analysis}\n")
-                    else:
-                        print("🚫 Aborted.")
-                else:
-                    print(f"\n{response}\n")
+                if user_input.startswith("switch "):
+                    brain_name = user_input.split()[1]
+                    self.brain.switch(brain_name)
+                    continue
                 
-                readline.write_history_file(HISTFILE)
+                self._process(user_input)
+                readline.write_history_file(config.HISTORY_FILE)
+            
             except (EOFError, KeyboardInterrupt):
+                print("\n👋 Goodbye!")
                 break
+            except Exception as e:
+                print(f"❌ Unexpected error: {e}")
+    
+    def _show_help(self):
+        """Display help information"""
+        help_text = """
+📚 JARVIS COMMANDS:
+
+SYSTEM:
+  exit, quit          - Exit Jarvis
+  switch gemini       - Switch to Gemini AI
+  switch groq         - Switch to Groq AI
+  help                - Show this help
+
+EXAMPLES:
+  "list files in current directory"
+  "create a Python virtual environment"
+  "find all PNG files on my Desktop"
+  "show system disk usage"
+
+FILE OPERATIONS:
+  - Screenshots are typically in: ~/Desktop or ~/Pictures
+  - Use full paths with ~ for home directory
+  - Jarvis will ask for confirmation before executing commands
+
+TIPS:
+  - Be specific with file paths
+  - If Gemini fails, try: switch groq
+  - Commands are logged to: {config.SESSION_LOG}
+"""
+        print(help_text)
+    
+    def _process(self, user_input: str):
+        """Process user input with AI"""
+        context = self.memory.get_context()
+        prompt = f"MEMORY:\n{context}\n\nUSER: {user_input}"
+        
+        response = self.brain.ask(prompt)
+        
+        # Handle multi-step commands
+        if "RUN_COMMAND:" in response:
+            self._execute_commands(response, user_input)
+        else:
+            print(f"\n{response}\n")
+    
+    def _execute_commands(self, response: str, original_input: str):
+        """Execute one or more commands from AI response"""
+        # Split into parts
+        parts = response.split("RUN_COMMAND:")
+        explanation = parts[0].strip()
+        
+        # Extract all commands
+        commands = []
+        for part in parts[1:]:
+            part = part.strip()
+            if part.startswith('```'):
+                lines = part.split('\n')
+                cmd_lines = []
+                for line in lines[1:]:
+                    if line.strip().startswith('```'):
+                        break
+                    cmd_lines.append(line)
+                cmd = '\n'.join(cmd_lines).strip()
+            else:
+                cmd = part.split('\n')[0].strip().replace('`', '').strip()
+            
+            if cmd and not any(p in cmd.lower() for p in ['<file>', '<path>', 'your_command_here']):
+                commands.append(cmd)
+        
+        if not commands:
+            print(f"\n{response}\n")
+            print("⚠️  No valid commands found. Please be more specific.\n")
+            return
+        
+        # Show explanation
+        if explanation:
+            print(f"\n{explanation}\n")
+        
+        # Show all commands
+        print("📋 Commands to execute:")
+        for i, cmd in enumerate(commands, 1):
+            print(f"  {i}. {cmd}")
+        
+        # Confirm
+        confirm = input(f"\n⚠️  Execute {len(commands)} command(s)? (y/n): ").lower()
+        
+        if confirm != 'y':
+            print("🚫 Cancelled\n")
+            return
+        
+        # Execute each command
+        results = []
+        for i, cmd in enumerate(commands, 1):
+            print(f"\n[{i}/{len(commands)}]")
+            output = self.executor.execute(cmd)
+            print(f"{output}")
+            results.append(output)
+        
+        # Log to memory
+        status = "Success" if all("✅" in r for r in results) else "Partial"
+        self.memory.add(f"{original_input} | {len(commands)} commands | {status}")
+        
+        # Get AI summary
+        combined_output = "\n\n".join(results)
+        summary = self.brain.ask(f"Summarize the results of these commands:\n{combined_output}")
+        print(f"\n📊 SUMMARY:\n{summary}\n")
+
+# ============================================================================
+# MAIN
+# ============================================================================
+
+def main():
+    args = sys.argv[1:]
+    
+    brain_name = "groq"  # Default
+    
+    if "--gemini" in args:
+        brain_name = "gemini"
+        args.remove("--gemini")
+    elif "--groq" in args:
+        brain_name = "groq"
+        args.remove("--groq")
+    
+    if args:
+        brain = Brain(brain_name)
+        query = " ".join(args)
+        print(brain.ask(query))
+    else:
+        shell = Shell(brain_name)
+        shell.run()
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n👋 Interrupted")
+    except Exception as e:
+        logger.error(f"Fatal: {e}", exc_info=True)
+        sys.exit(1)

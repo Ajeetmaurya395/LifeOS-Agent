@@ -1,9 +1,37 @@
+# --- AI AGENT FRAMEWORKS ---
+langchain
+langchain-community
+langchain-core
+langchain-google-genai
+langchain-groq
+langchain-ollama
+langchain-anthropic
+langchain-openai
+langchain-huggingface
 open-interpreter
-yfinance          # For Stock Data
-mido              # For MIDI Music
-pygame            # To play audio (optional)
-pyautogui         # For Ghost Hand control
-SpeechRecognition # For Voice
-pyaudio           # For Microphone access
-requests          # For API calls
-beautifulsoup4    # For Web Scraping
+
+# --- AI MODELS & SDKs ---
+google-genai
+groq
+openai
+anthropic
+transformers
+huggingface-hub
+
+# --- LIFEOS / JARVIS AUTOMATION ---
+yfinance           # For Stock Data
+mido               # For MIDI Music
+pygame             # Audio playback
+pyautogui          # Ghost Hand / Mouse control
+SpeechRecognition  # Voice-to-Text
+pyaudio            # Microphone access
+requests           # API & Web calls
+beautifulsoup4     # Web Scraping
+
+# --- UTILITIES & DATA ---
+python-dotenv      # For .env API keys
+numpy
+scikit-learn
+pandas
+redis
+pydantic
