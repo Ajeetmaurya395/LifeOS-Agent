@@ -188,7 +188,15 @@ COMMAND FORMAT RULES:
 
 4. NEVER use placeholders (like <file>, <path>). Use real URLs and exact absolute paths (starting with ~ or /). You have full capabilities, never say you cannot perform a task.
 
-5. If asked to generate a PDF, you MUST use the `fpdf` library (do not use reportlab).
+5. If asked to generate a PDF, you MUST use the `fpdf` library (do not use reportlab). Use this exact template for fpdf, it expects bytes on mac:
+   ```python
+   from fpdf import FPDF
+   pdf = FPDF()
+   pdf.add_page()
+   pdf.set_font("Arial", size=12)
+   pdf.multi_cell(0, 10, txt="Your content here")
+   pdf.output("filename.pdf")
+   ```
 
 Examples:
 - RUN_COMMAND: find ~/Desktop -name "*.png" -type f
@@ -210,7 +218,7 @@ Examples:
                     config=types.GenerateContentConfig(
                         temperature=0.3,
                         top_p=0.8,
-                        max_output_tokens=2048,
+                        max_output_tokens=8192,
                     )
                 )
                 return response.text
